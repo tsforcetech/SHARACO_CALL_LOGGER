@@ -20,7 +20,7 @@ import kotlinx.coroutines.tasks.await
 private val crmMetrics = linkedMapOf("calls" to "Calls", "outgoing" to "Outgoing", "connected" to "Connected", "minutes" to "Talk minutes", "interested" to "Interested", "converted" to "Converted")
 
 @Composable
-private fun CrmSelect(label: String, value: String, options: List<Pair<String, String>>, change: (String) -> Unit) {
+fun CrmSelect(label: String, value: String, options: List<Pair<String, String>>, change: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         OutlinedButton({ expanded = true }, Modifier.fillMaxWidth()) {
@@ -81,7 +81,7 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
             } else if (snap != null) {
                 errors.remove(kind)
                 cached[kind] = snap.metadata.isFromCache || snap.metadata.hasPendingWrites()
-                data[kind] = snap.documents.map { doc -> doc.data.orEmpty().mapValues { (_, v) -> if (v is Timestamp) v.toDate().time else v } + ("id" to doc.id) }
+                data[kind] = snap.documents.map { doc -> doc.data.orEmpty().mapValues { (_, v) -> if (v is Timestamp) v.toDate().time else v } + ("id" to doc.id) }.filter { kind != "leads" || !it.flag("deleted") }
             }
         }
         fun scoped(kind: String, field: String = "employeeUid"): Query {
@@ -197,7 +197,7 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
             val kind = when (tab) { "Assigned leads" -> "leads"; "Follow-ups" -> "followUps"; else -> "crmCallAttempts" }
             Text(if (kind == "crmCallAttempts") "Outcomes in the applied date range." else "Current workload across all dates. Employee filter applies.")
             OutlinedTextField(search, { search = it; page = 0 }, label = { Text("Search customer, number, status or remarks") }, modifier = Modifier.fillMaxWidth())
-            val rows = data[kind].orEmpty().filter { row -> search.isBlank() || listOf("customerName", "primaryPhone", "status", "remarks", "dispositionId", "leadId").any { row.str(it).contains(search, true) } }.sortedByDescending { it.num(if (kind == "followUps") "dueAt" else "createdAt") }
+            val rows = data[kind].orEmpty().filter { !it.flag("deleted") }.filter { row -> search.isBlank() || listOf("customerName", "primaryPhone", "status", "remarks", "dispositionId", "leadId").any { row.str(it).contains(search, true) } }.sortedByDescending { it.num(if (kind == "followUps") "dueAt" else "createdAt") }
             Text("${rows.size} records")
             val lastPage = ((rows.size - 1) / 25).coerceAtLeast(0)
             val currentPage = page.coerceAtMost(lastPage)
@@ -209,7 +209,7 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
                         Text(row.str("companyName"))
                         if (row.num("nextFollowUpAt") > 0) Text("Follow-up: ${dateTime(row.num("nextFollowUpAt"), s.zone)}")
                         if (row.str("assignedTo") == s.uid) TextButton({ navigate("crm") }) { Text("Open my calling workspace") }
-                        if (s.manager) TextButton({ assigning = row; assignee = row.str("assignedTo") }) { Text("Assign / reassign") }
+                        if (s.manager) TextButton({ assigning = row; assignee = row.str("assignedTo") }) { Text("Edit / status / delete") }
                     } else if (kind == "followUps") Text("${row.str("status")} · Due ${dateTime(row.num("dueAt"), s.zone)}")
                     else { Text("${row.str("dispositionId")} · ${dateTime(row.num("createdAt"), s.zone)}"); Text("Verification: ${row.str("verificationStatus")}") }
                     if (row.str("remarks").isNotBlank()) Text(row.str("remarks"))
@@ -219,25 +219,5 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
             Text("Page ${currentPage + 1} of ${lastPage + 1}")
         }
     }
-    assigning?.let { lead -> AlertDialog(
-        onDismissRequest = { if (!busy) assigning = null }, title = { Text("Assign ${lead.str("customerName")}") },
-        text = { CrmSelect("Employee", assignee, options) { assignee = it } },
-        dismissButton = { TextButton({ assigning = null }, enabled = !busy) { Text("Cancel") } },
-        confirmButton = { TextButton({ scope.launch {
-            busy = true
-            try {
-                require(assignee.isNotBlank()) { "Choose an employee." }
-                db.runTransaction { tx ->
-                    val ref = company.collection("leads").document(lead.str("id"))
-                    val current = tx.get(ref).data ?: error("Lead no longer exists.")
-                    val member = tx.get(company.collection("members").document(assignee))
-                    check(member.getBoolean("approved") == true) { "Employee approval is required." }
-                    check(current.num("version") == lead.num("version")) { "Lead changed. Reopen assignment." }
-                    check(current.num("claimExpiresAt") <= System.currentTimeMillis()) { "Employee is working this lead. Retry after their claim expires." }
-                    tx.update(ref, mapOf("assignedTo" to assignee, "version" to current.num("version") + 1, "updatedAt" to FieldValue.serverTimestamp(), "claimedBy" to "", "claimSessionId" to "", "claimExpiresAt" to 0L))
-                }.await()
-                assigning = null; message = "Lead assigned. Earlier outcomes and follow-ups remain attributed to their original employee."
-            } catch (e: Exception) { failed(e); assigning = null } finally { busy = false }
-        } }, enabled = !busy) { Text("Confirm assignment") } },
-    ) }
+    assigning?.let { lead -> AdminLeadDialog(s, lead, options) { assigning = null } }
 }

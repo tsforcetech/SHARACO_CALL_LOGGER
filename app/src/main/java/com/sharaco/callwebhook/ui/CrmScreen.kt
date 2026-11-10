@@ -73,7 +73,15 @@ fun CrmScreen(state: AppState) {
                     } else {
                         leads = orderedLeads(snapshot?.documents?.map { doc ->
                             doc.data.orEmpty().mapValues { (_, value) -> if (value is Timestamp) value.toDate().time else value } + ("id" to doc.id)
-                        }.orEmpty())
+                        }.orEmpty()).filter { !it.flag("deleted") }
+                        val current = selected
+                        if (current != null) {
+                            val latest = leads.firstOrNull { it.str("id") == current.str("id") }
+                            if (latest == null || latest.str("lastAdminChangeId") != current.str("lastAdminChangeId")) {
+                                selected = null
+                                error = "This lead was changed or deleted by an administrator. Reopen it from the queue."
+                            }
+                        }
                     }
                 }
         val second =

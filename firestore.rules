@@ -165,7 +165,7 @@ service cloud.firestore {
    function attemptAfter(aid) { return getAfter(/databases/$(database)/documents/companies/$(cid)/crmCallAttempts/$(aid)).data; }
    function disposition(sid) { return get(/databases/$(database)/documents/companies/$(cid)/dispositionStatuses/$(sid)).data; }
    function mine(d) { return active(cid) && d.employeeUid == request.auth.uid; }
-   function ownLead(lid) { return active(cid) && lead(lid).assignedTo == request.auth.uid; }
+   function ownLead(lid) { return active(cid) && !lead(lid).get('deleted',false) && lead(lid).assignedTo == request.auth.uid; }
    function openClaim(lid, sid) { return ownLead(lid) && lead(lid).claimSessionId == sid
     && lead(lid).claimedBy == request.auth.uid && lead(lid).claimExpiresAt > request.time.toMillis(); }
    function pair() { return get(/databases/$(database)/documents/companies/$(cid)/webDevicePairings/$(request.auth.uid)).data; }
@@ -197,7 +197,7 @@ service cloud.firestore {
      && request.resource.data.version == 1 && request.resource.data.createdAt == request.time;
     allow update: if admin(cid) && request.resource.data.companyId == cid && request.resource.data.leadId == lid
      && request.resource.data.version == resource.data.version + 1;
-    allow update: if active(cid) && resource.data.assignedTo == request.auth.uid && (
+    allow update: if active(cid) && !resource.data.get('deleted',false) && resource.data.assignedTo == request.auth.uid && (
      (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy','claimSessionId','claimExpiresAt'])
       && !resource.data.terminal && !resource.data.doNotCall
       && (resource.data.get('claimExpiresAt',0) <= request.time.toMillis() || resource.data.get('claimedBy','') == request.auth.uid)
@@ -220,6 +220,17 @@ service cloud.firestore {
       && request.resource.data.doNotCall == (request.resource.data.status == 'do_not_call')
       && request.resource.data.claimedBy == '' && request.resource.data.claimSessionId == '' && request.resource.data.claimExpiresAt == 0
       && request.resource.data.updatedAt == request.time && request.resource.data.lastContactAt == request.time));
+   }
+   match /leadAdminChanges/{changeId} {
+    allow read: if admin(cid);
+    allow create: if admin(cid) && request.resource.data.actorUid == request.auth.uid
+     && request.resource.data.action in ['EDIT','DELETE'] && request.resource.data.createdAt == request.time
+     && request.resource.data.keys().hasOnly(['leadId','actorUid','action','previousVersion','newVersion','before','changes','createdAt'])
+     && request.resource.data.previousVersion == lead(request.resource.data.leadId).version
+     && request.resource.data.newVersion == leadAfter(request.resource.data.leadId).version
+     && request.resource.data.newVersion == request.resource.data.previousVersion + 1
+     && leadAfter(request.resource.data.leadId).lastAdminChangeId == changeId
+     && request.resource.data.before == lead(request.resource.data.leadId);
    }
    match /callingSessions/{sid} {
     allow read: if admin(cid) || mine(resource.data);
@@ -258,6 +269,14 @@ service cloud.firestore {
      && request.resource.data.type == 'DISPOSITION' && attemptAfter(aid).createdAt == request.time;
    }
    match /followUps/{fid} {
+    allow update: if admin(cid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status == 'cancelled';
+    allow create: if admin(cid) && request.resource.data.keys().hasOnly(['leadId','employeeUid','dueAt','status','remarks','createdAt','adminChangeId'])
+     && request.resource.data.adminChangeId == fid && request.resource.data.createdAt == request.time && request.resource.data.status == 'pending'
+     && leadAfter(request.resource.data.leadId).lastAdminChangeId == fid
+     && leadAfter(request.resource.data.leadId).assignedTo == request.resource.data.employeeUid
+     && leadAfter(request.resource.data.leadId).nextFollowUpAt == request.resource.data.dueAt
+     && getAfter(/databases/$(database)/documents/companies/$(cid)/leadAdminChanges/$(fid)).data.actorUid == request.auth.uid;
+
     allow read: if admin(cid) || mine(resource.data);
     allow create: if mine(request.resource.data) && request.resource.data.keys().hasOnly(['leadId','employeeUid','dueAt','status','remarks','createdAt'])
      && request.resource.data.leadId == attemptAfter(fid).leadId && request.resource.data.employeeUid == attemptAfter(fid).employeeUid
@@ -289,7 +308,7 @@ service cloud.firestore {
      && request.resource.data.status == 'CREATED' && request.resource.data.createdAt == request.time
      && request.resource.data.expiresAt is int && request.resource.data.expiresAt > request.time.toMillis()
      && request.resource.data.expiresAt <= request.time.toMillis() + 60000;
-    allow update: if pairIdentity(resource.data) && ownLead(resource.data.leadId) && !lead(resource.data.leadId).doNotCall && !lead(resource.data.leadId).terminal
+    allow update: if pairIdentity(resource.data) && resource.data.createdAt >= lead(resource.data.leadId).get('updatedAt',resource.data.createdAt) && resource.data.phoneNumber == lead(resource.data.leadId).primaryPhone && ownLead(resource.data.leadId) && !lead(resource.data.leadId).doNotCall && !lead(resource.data.leadId).terminal
      && resource.data.expiresAt > request.time.toMillis()
      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
      && ((resource.data.status == 'CREATED' && pair().readyUntil > request.time.toMillis() && request.resource.data.status in ['ACKNOWLEDGED','CANCELLED'])

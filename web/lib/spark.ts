@@ -32,6 +32,37 @@ export async function sparkApi(cid:string,path:string,input?:unknown,operationKe
  }
  const body=input as Record<string,any>,key=operationKey||crypto.randomUUID();
  check(/^[\w-]{1,128}$/.test(key),'INVALID_OPERATION_KEY');
+ if(action==='adminLead') {
+  check(admin,'ADMIN_REQUIRED');
+  const followups=await getDocsFromServer(query(collection(db,'companies',cid,'followUps'),where('leadId','==',body.leadId),limit(451)));
+  check(followups.size<451,'This lead has too many follow-up records to edit in one operation.');
+  return runTransaction(db,async tx=>{
+   const r=ref('leads',body.leadId),lead=(await tx.get(r)).data();
+   check(lead&&!lead.deleted,'Lead no longer exists.');
+   check(lead.version===body.version,'Lead changed. Close and reopen before saving.');
+   let patch:Record<string,any>;
+   if(body.remove) patch={deleted:true,deletedAt:serverTimestamp(),deletedBy:uid,assignedTo:'',terminal:true,doNotCall:true,nextFollowUpAt:null};
+   else {
+    check(body.customerName?.trim()&&body.customerName.length<=160,'Enter a customer name (maximum 160 characters).');
+    check(/^\+[1-9][0-9]{7,14}$/.test(body.primaryPhone),'Enter a phone number with country code, for example +971501234567.');
+    check(String(body.companyName||'').length<=160&&String(body.remarks||'').length<=1000,'Company name or remarks are too long.');
+    const member=(await tx.get(ref('members',body.assignedTo))).data();check(member?.approved,'Choose an approved employee.');
+    const status=body.status==='new'?null:(await tx.get(ref('dispositionStatuses',body.status))).data();
+    check(body.status==='new'||status?.active,'Choose an active status.');
+    check(!status?.requiresRemarks||body.remarks?.trim(),'Enter remarks for this status.');
+    const due=body.status==='new'?null:((status?.requiresFollowUp||body.status===lead.status)?body.nextFollowUpAt:null);
+    check(!status?.requiresFollowUp||(Number.isFinite(due)&&(due>Date.now()||(body.status===lead.status&&due===lead.nextFollowUpAt))),'Choose a future follow-up date and time.');
+    patch={customerName:body.customerName,primaryPhone:body.primaryPhone,companyName:body.companyName||'',remarks:body.remarks||'',assignedTo:body.assignedTo,status:body.status,terminal:status?.isTerminal||false,doNotCall:body.status==='do_not_call',nextFollowUpAt:due};
+    if(body.status==='new'){patch.lastAttemptId='';patch.lastContactAt=null;}
+   }
+   patch={...patch,version:lead.version+1,updatedAt:serverTimestamp(),claimedBy:'',claimSessionId:'',claimExpiresAt:0,lastAdminChangeId:key};
+   tx.update(r,patch);
+   followups.docs.filter(d=>d.data().status==='pending').forEach(d=>tx.update(d.ref,{status:'cancelled'}));
+   tx.set(ref('leadAdminChanges',key),{leadId:body.leadId,actorUid:uid,action:body.remove?'DELETE':'EDIT',previousVersion:lead.version,newVersion:lead.version+1,before:lead,changes:patch,createdAt:serverTimestamp()});
+   if(!body.remove&&patch.nextFollowUpAt)tx.set(ref('followUps',key),{leadId:body.leadId,employeeUid:patch.assignedTo,dueAt:patch.nextFollowUpAt,status:'pending',remarks:patch.remarks,createdAt:serverTimestamp(),adminChangeId:key});
+   return {saved:true};
+  });
+ }
  if(action==='initialize'){
   check(admin,'ADMIN_REQUIRED');
   for(const [statusId,label] of statusNames)await runTransaction(db,async tx=>{
@@ -45,7 +76,7 @@ export async function sparkApi(cid:string,path:string,input?:unknown,operationKe
  if(action==='claim')return runTransaction(db,async tx=>{
   const r=ref('leads',body.leadId),s=await tx.get(r),lead=s.data();
   check(lead?.assignedTo===uid,'LEAD_ACCESS_DENIED: Only the assigned employee can work this lead.');
-  check(!lead.terminal&&!lead.doNotCall,'LEAD_CLOSED: This lead cannot be called.');
+  check(!lead.deleted&&!lead.terminal&&!lead.doNotCall,'LEAD_CLOSED: This lead cannot be called.');
   check(!lead.claimExpiresAt||lead.claimExpiresAt<Date.now()||lead.claimedBy===uid,'LEAD_BUSY: Another session owns this lead.');
   const expiresAt=Date.now()+14*60*1000;
   tx.update(r,{claimedBy:uid,claimSessionId:key,claimExpiresAt:expiresAt});

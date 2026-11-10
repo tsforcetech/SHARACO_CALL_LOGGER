@@ -28,6 +28,7 @@ import { PhoneRequest } from "./phone-request";
 import { ImportLeads } from "./import-leads";
 import { watchRows } from "../lib/spark";
 import { pendingLead } from "../lib/lead-workspace";
+import { AdminLead } from "./admin-lead";
 import { Reports } from "./reports";
 const reportTabs = ['dashboard', 'callHistory', 'reports', 'targetDefinitions'];
 type Company = { id: string; name: string; role: string; status: string };
@@ -67,10 +68,11 @@ export default function Page() {
     [queueView, setQueueView] = useState("pending"),
     [leadPage, setLeadPage] = useState(1);
   const dialogRef = useRef<HTMLElement>(null);
-  const visibleRows = rows.filter(r => tab !== "leads" || queueView === "all" || (queueView === "pending" ? pendingLead(r) : !pendingLead(r))).filter(r => JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
+  const visibleRows = rows.filter(r=>!r.deleted).filter(r => tab !== "leads" || queueView === "all" || (queueView === "pending" ? pendingLead(r) : !pendingLead(r))).filter(r => JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
   useEffect(() => { setLeadPage(1); }, [queueView, search, company, tab]);
   useEffect(() => { setLeadPage(p=>Math.min(p,Math.max(1,Math.ceil(visibleRows.length/50)))); }, [visibleRows.length]);
   useEffect(() => { if (selected) dialogRef.current?.focus(); }, [selected?.id]);
+  const [editing,setEditing] = useState<Row|null>(null);
   const generation = useRef(0);
   const admin = ["owner", "admin"].includes(role);
   useEffect(() => {
@@ -165,10 +167,12 @@ export default function Page() {
     generation.current++;
     setRows([]);
     setSelected(null);
+    setEditing(null);
     setSearch("");
     if (!company || !role || !user || reportTabs.includes(tab)) return;
     return watchRows(company, tab, user.uid, admin, (items, cursor) => {
       setRows(items); setNext(cursor); setError("");
+      setSelected(current=>{if(!current)return null;const latest=items.find(r=>r.id===current.id);if(!latest||latest.deleted||latest.assignedTo!==user.uid||latest.lastAdminChangeId!==current.lastAdminChangeId){setNotice("This lead was changed or deleted by an administrator. Reopen it from the queue.");return null;}return current;});
     }, e => { setRows([]); setError(String(e)); });
   }, [company, role, tab, user, admin]);
   async function action(fn: () => Promise<void>) {
@@ -488,7 +492,7 @@ export default function Page() {
               )}
               {reportTabs.includes(tab) && role && <Reports key={`${company}:${user.uid}:${role}`} company={company} uid={user.uid} admin={admin} view={tab} />}
               {!reportTabs.includes(tab) && <section className="table-card">
-                {tab === "leads" && <div className="queue-tabs" aria-label="Lead lists">{[['pending','Pending calls'],['updated','Updated'],['all','All leads']].map(([key,label])=><button className={queueView===key?'':'secondary'} key={key} onClick={()=>setQueueView(key)}>{label} <span>{rows.filter(r=>key==='all'||(key==='pending'?pendingLead(r):!pendingLead(r))).length}</span></button>)}</div>}
+                {tab === "leads" && <div className="queue-tabs" aria-label="Lead lists">{[['pending','Pending calls'],['updated','Updated'],['all','All leads']].map(([key,label])=><button className={queueView===key?'':'secondary'} key={key} onClick={()=>setQueueView(key)}>{label} <span>{rows.filter(r=>!r.deleted).filter(r=>key==='all'||(key==='pending'?pendingLead(r):!pendingLead(r))).length}</span></button>)}</div>}
                 <div className="table-toolbar">
                   <strong>
                     {labels[tab]}{" "}
@@ -571,6 +575,7 @@ export default function Page() {
                               </td>
                               {tab === "leads" && (
                                 <td>
+                                  {admin&&<button className="secondary" disabled={busy} onClick={()=>setEditing(r)}>Edit / status / delete</button>}
                                   <button
                                     className="text-button"
                                     disabled={
@@ -606,6 +611,7 @@ export default function Page() {
           )}
         </main>
       </div>
+      {editing&&admin&&<AdminLead key={editing.id} company={company} lead={editing} close={()=>setEditing(null)}/>}
       {selected && (
         <div className="modal-backdrop">
           <section

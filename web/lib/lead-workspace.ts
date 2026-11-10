@@ -1,5 +1,5 @@
 type Data = Record<string, unknown>;
-export const pendingLead = (r: Data) => !r.terminal && !r.doNotCall && !r.lastAttemptId && !r.lastContactAt && (!r.status || r.status === 'new');
+export const pendingLead = (r: Data) => !r.deleted && !r.terminal && !r.doNotCall && !r.lastAttemptId && !r.lastContactAt && (!r.status || r.status === 'new');
 export function compareLeads(a: Data, b: Data) {
   const time = (r: Data) => Number(r.importStartedAt || r.createdAt || 0);
   return time(a)-time(b) || String(a.importBatchId || '').localeCompare(String(b.importBatchId || '')) || Number(a.importRow || 0)-Number(b.importRow || 0) || String(a.id).localeCompare(String(b.id));

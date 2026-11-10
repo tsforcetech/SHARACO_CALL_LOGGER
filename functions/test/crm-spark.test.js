@@ -69,3 +69,38 @@ test('Spark CRM rules enforce atomic outcomes and single-use foreground call req
   });
  }finally{await env.cleanup();}
 });
+
+test('admin lead management overrides assignments without allowing staff or stale sessions to overwrite it',async()=>{
+ const env=await initializeTestEnvironment({projectId:'demo-calltrack-admin-leads',firestore:{rules:await readFile('../firestore.rules','utf8')}});
+ const db=uid=>env.authenticatedContext(uid,{email_verified:true}).firestore(),owner=db('owner'),staff=db('staff'),outsider=db('outsider');
+ const p=(d,k,id)=>doc(d,`companies/c/${k}/${id}`);
+ await env.withSecurityRulesDisabled(async c=>{
+  const d=c.firestore();await setDoc(doc(d,'companies/c'),{ownerUid:'owner'});
+  for(const [uid,role] of [['owner','owner'],['staff','employee'],['other','employee']])await setDoc(p(d,'members',uid),{uid,role,approved:true});
+  await setDoc(p(d,'leads','l'),{leadId:'l',companyId:'c',customerName:'Original',primaryPhone:'+971501234567',assignedTo:'staff',version:1,status:'new',terminal:false,doNotCall:false,claimedBy:'staff',claimSessionId:'old',claimExpiresAt:Date.now()+600000});
+  await setDoc(p(d,'followUps','old'),{leadId:'l',employeeUid:'staff',dueAt:Date.now()+600000,status:'pending',remarks:'Old callback'});
+ });
+ async function edit(d,key,patch){
+  const before=(await getDoc(p(d,'leads','l'))).data(),b=writeBatch(d);
+  const changes={...patch,version:before.version+1,updatedAt:serverTimestamp(),lastAdminChangeId:key,claimedBy:'',claimSessionId:'',claimExpiresAt:0};
+  b.update(p(d,'leads','l'),changes);
+  b.set(p(d,'leadAdminChanges',key),{leadId:'l',actorUid:d===owner?'owner':'staff',action:patch.deleted?'DELETE':'EDIT',previousVersion:before.version,newVersion:before.version+1,before,changes,createdAt:serverTimestamp()});
+  b.update(p(d,'followUps','old'),{status:'cancelled'});
+  if(patch.nextFollowUpAt)b.set(p(d,'followUps',key),{leadId:'l',employeeUid:patch.assignedTo,dueAt:patch.nextFollowUpAt,status:'pending',remarks:'Admin callback',createdAt:serverTimestamp(),adminChangeId:key});
+  return b.commit();
+ }
+ try{
+  await assertFails(edit(staff,'forged',{customerName:'Forged',assignedTo:'staff'}));
+  await assertFails(updateDoc(p(outsider,'leads','l'),{version:2,customerName:'Foreign'}));
+  await assertSucceeds(edit(owner,'edit1',{customerName:'Corrected',assignedTo:'other',status:'call_back',nextFollowUpAt:Date.now()+800000}));
+  assert.equal((await getDoc(p(owner,'leads','l'))).data().customerName,'Corrected');
+  assert.equal((await getDoc(p(owner,'followUps','old'))).data().status,'cancelled');
+  await assertFails(updateDoc(p(staff,'leads','l'),{status:'interested',version:2}));
+  await assertFails(updateDoc(p(owner,'leads','l'),{version:2,customerName:'Stale'}));
+  await assertFails(updateDoc(p(owner,'leadAdminChanges','edit1'),{action:'DELETE'}));
+  await assertSucceeds(edit(owner,'reset',{assignedTo:'staff',status:'new',terminal:false,doNotCall:false,lastAttemptId:'',lastContactAt:null,nextFollowUpAt:null}));
+  await assertSucceeds(edit(owner,'delete',{deleted:true,assignedTo:'',terminal:true,doNotCall:true}));
+  const queue=await assertSucceeds(getDocs(query(collection(staff,'companies/c/leads'),where('assignedTo','==','staff'))));assert.equal(queue.size,0);
+  await assertFails(updateDoc(p(staff,'leads','l'),{deleted:false,assignedTo:'staff',version:5}));
+ }finally{await env.cleanup();}
+});
