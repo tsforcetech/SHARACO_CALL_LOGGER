@@ -4,6 +4,6 @@ fun pendingLead(row: Row) = !row.flag("deleted") && !row.flag("terminal") && !ro
 
 /** Input timestamps are normalized to milliseconds by the Firestore adapter. */
 fun orderedLeads(rows: List<Row>): List<Row> = rows.sortedWith(
-    compareBy<Row> { it.num("importStartedAt").takeIf { n -> n > 0 } ?: it.num("createdAt") }
-        .thenBy { it.str("importBatchId") }.thenBy { it.num("importRow") }.thenBy { it.str("id") }
+    compareByDescending<Row> { it.num("createdAt").takeIf { n -> n > 0 } ?: it.num("importStartedAt") }
+        .thenBy { it.str("importBatchId") }.thenByDescending { it.num("importRow") }.thenBy { it.str("id") }
 )

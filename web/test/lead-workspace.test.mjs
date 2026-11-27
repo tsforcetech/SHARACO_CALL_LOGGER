@@ -12,11 +12,17 @@ test('all saved outcomes leave pending without needing terminal status',()=>{
  assert.equal(pendingLead({status:'new',lastContactAt:123}),false);
  assert.equal(pendingLead({status:'new',doNotCall:true}),false);
 });
-test('sorting respects file rows, batches, and existing creation order rather than phone ids',()=>{
+test('newest created leads appear first regardless of phone ids or upload start',()=>{
  const rows=[{id:'phone_1',createdAt:300,importStartedAt:100,importBatchId:'x',importRow:3},{id:'phone_9',createdAt:200,importStartedAt:100,importBatchId:'x',importRow:2},{id:'old9',createdAt:2},{id:'old1',createdAt:3}];
- assert.deepEqual(rows.sort(compareLeads).map(r=>r.id),['old9','old1','phone_9','phone_1']);
+ assert.deepEqual(rows.sort(compareLeads).map(r=>r.id),['phone_1','phone_9','old1','old9']);
 });
 test('assignment keeps contiguous balanced blocks including fewer leads than staff',()=>{
  assert.deepEqual(Array.from({length:7},(_,i)=>assignedEmployee(i,7,['a','b','c'])),['a','a','a','b','b','c','c']);
  assert.deepEqual([0,1].map(i=>assignedEmployee(i,2,['a','b','c'])),['a','b']);
+});
+
+test('newest ordering is stable across pages and ignores updates to old leads',()=>{
+ const rows=Array.from({length:120},(_,i)=>({id:String(i),createdAt:i+1,updatedAt:1000-i}));
+ assert.deepEqual(rows.sort(compareLeads).slice(0,50).map(r=>r.id),Array.from({length:50},(_,i)=>String(119-i)));
+ assert.deepEqual([{id:'a',importStartedAt:10,importRow:1},{id:'b',importStartedAt:10,importRow:2}].sort(compareLeads).map(r=>r.id),['b','a']);
 });

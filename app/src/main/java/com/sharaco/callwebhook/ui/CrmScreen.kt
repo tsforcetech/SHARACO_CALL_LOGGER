@@ -49,9 +49,13 @@ fun CrmScreen(state: AppState) {
     var loading by remember { mutableStateOf(true) }
     var queuePage by remember { mutableStateOf(0) }
     var queueView by remember { mutableStateOf("pending") }
+    var search by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf(false) }
-    val queueRows = leads.filter { if (queueView == "pending") pendingLead(it) else !pendingLead(it) }
-    LaunchedEffect(queueView) { queuePage = 0 }
+    val queueRows = leads.filter { queueView == "all" || if (queueView == "pending") pendingLead(it) else !pendingLead(it) }
+        .filter { statusFilter.isBlank() || it.str("status").ifBlank { "new" } == statusFilter }
+        .filter { row -> search.isBlank() || listOf("customerName", "primaryPhone", "companyName", "remarks").any { row.str(it).contains(search.trim(), true) } }
+    LaunchedEffect(queueView, search, statusFilter) { queuePage = 0 }
     LaunchedEffect(queueRows.size) { queuePage = queuePage.coerceAtMost(((queueRows.size - 1) / 50).coerceAtLeast(0)) }
     fun failed(e: Exception) {
         error = "${(e as? FirebaseFirestoreException)?.code ?: "CRM_ERROR"}: ${e.message}"
@@ -287,18 +291,23 @@ fun CrmScreen(state: AppState) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("My calling workspace", style = MaterialTheme.typography.headlineSmall)
-        Text("Work through customers in upload order. Saved outcomes leave the pending list.")
+        Text("Newest leads first. Save an outcome to move the customer out of pending calls.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = queueView == "pending", onClick = { queueView = "pending" }, label = { Text("Pending (${leads.count(::pendingLead)})") })
             FilterChip(selected = queueView == "updated", onClick = { queueView = "updated" }, label = { Text("Updated (${leads.count { !pendingLead(it) }})") })
         }
+        FilterChip(selected = queueView == "all", onClick = { queueView = "all" }, label = { Text("All leads (${leads.size})") })
+        OutlinedTextField(search, { search = it }, label = { Text("Search name, phone or company") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        CrmSelect("Call status", statusFilter, listOf("" to "All statuses") + leads.map { it.str("status").ifBlank { "new" } }.distinct().sorted().map { id -> id to (statuses.firstOrNull { it.str("id") == id }?.str("label") ?: id.replace('_', ' ')) }) { statusFilter = it }
+        if (search.isNotBlank() || statusFilter.isNotBlank()) TextButton(onClick = { search = ""; statusFilter = "" }) { Text("Clear filters") }
+        Text("${queueRows.size} matching leads · newest first", style = MaterialTheme.typography.bodySmall)
         if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (saved) Text("Status saved. Customer moved out of pending calls.")
         val row = selected
         if (row == null) {
             if (!loading && leads.isEmpty()) Text("No leads assigned yet.")
-            if (!loading && leads.none { if (queueView == "pending") pendingLead(it) else !pendingLead(it) }) Text("No customers in this list.")
+            if (!loading && queueRows.isEmpty()) Text("No customers in this list.")
             if (queueRows.size > 50) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = { queuePage-- }, enabled = queuePage > 0 && !busy) { Text("Previous") }
                 Text("Page ${queuePage + 1}")
@@ -312,7 +321,9 @@ fun CrmScreen(state: AppState) {
                                 lead.str("customerName"),
                                 style = MaterialTheme.typography.titleMedium,
                             )
-                            Text("${lead.str("primaryPhone")} · ${lead.str("status")}")
+                            Text(lead.str("primaryPhone"))
+                            if (lead.str("companyName").isNotBlank()) Text(lead.str("companyName"))
+                            Text(statuses.firstOrNull { it.str("id") == lead.str("status") }?.str("label") ?: lead.str("status").ifBlank { "new" }.replace('_', ' '), color = MaterialTheme.colorScheme.primary)
                             TextButton(onClick = { open(lead) }, enabled = !busy && !lead.flag("terminal") && !lead.flag("doNotCall")) {
                                 Text("Open customer")
                             }

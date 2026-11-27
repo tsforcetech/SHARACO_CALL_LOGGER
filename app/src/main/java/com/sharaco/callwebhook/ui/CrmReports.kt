@@ -197,7 +197,7 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
             val kind = when (tab) { "Assigned leads" -> "leads"; "Follow-ups" -> "followUps"; else -> "crmCallAttempts" }
             Text(if (kind == "crmCallAttempts") "Outcomes in the applied date range." else "Current workload across all dates. Employee filter applies.")
             OutlinedTextField(search, { search = it; page = 0 }, label = { Text("Search customer, number, status or remarks") }, modifier = Modifier.fillMaxWidth())
-            val rows = data[kind].orEmpty().filter { !it.flag("deleted") }.filter { row -> search.isBlank() || listOf("customerName", "primaryPhone", "status", "remarks", "dispositionId", "leadId").any { row.str(it).contains(search, true) } }.sortedByDescending { it.num(if (kind == "followUps") "dueAt" else "createdAt") }
+            val rows = data[kind].orEmpty().filter { !it.flag("deleted") }.filter { row -> search.isBlank() || listOf("customerName", "primaryPhone", "status", "remarks", "dispositionId", "leadId").any { row.str(it).contains(search, true) } }.let { if (kind == "leads") orderedLeads(it) else it.sortedByDescending { row -> row.num(if (kind == "followUps") "dueAt" else "createdAt") } }
             Text("${rows.size} records")
             val lastPage = ((rows.size - 1) / 25).coerceAtLeast(0)
             val currentPage = page.coerceAtMost(lastPage)

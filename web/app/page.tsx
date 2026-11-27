@@ -66,10 +66,11 @@ export default function Page() {
     [followup, setFollowup] = useState(""),
     [notice, setNotice] = useState(""),
     [queueView, setQueueView] = useState("pending"),
+    [leadStatus, setLeadStatus] = useState(""),
     [leadPage, setLeadPage] = useState(1);
   const dialogRef = useRef<HTMLElement>(null);
-  const visibleRows = rows.filter(r=>!r.deleted).filter(r => tab !== "leads" || queueView === "all" || (queueView === "pending" ? pendingLead(r) : !pendingLead(r))).filter(r => JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
-  useEffect(() => { setLeadPage(1); }, [queueView, search, company, tab]);
+  const visibleRows = rows.filter(r=>!r.deleted).filter(r => tab !== "leads" || queueView === "all" || (queueView === "pending" ? pendingLead(r) : !pendingLead(r))).filter(r => tab !== "leads" || !leadStatus || (r.status || "new") === leadStatus).filter(r => JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
+  useEffect(() => { setLeadPage(1); }, [queueView, leadStatus, search, company, tab]);
   useEffect(() => { setLeadPage(p=>Math.min(p,Math.max(1,Math.ceil(visibleRows.length/50)))); }, [visibleRows.length]);
   useEffect(() => { if (selected) dialogRef.current?.focus(); }, [selected?.id]);
   const [editing,setEditing] = useState<Row|null>(null);
@@ -502,12 +503,17 @@ export default function Page() {
                     <Search size={16} />
                     <input
                       aria-label="Search loaded records"
-                      placeholder="Search loaded records…"
+                      placeholder="Search name, phone, company…"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                     />
                   </label>
                 </div>
+                {tab === "leads" && <div className="table-toolbar">
+                  <span>Newest leads first · {visibleRows.length} matching leads</span>
+                  <label>Call status <select aria-label="Filter call status" value={leadStatus} onChange={e=>setLeadStatus(e.target.value)}><option value="">All statuses</option>{Array.from(new Set(rows.filter(r=>!r.deleted).map(r=>String(r.status||"new")))).sort().map(s=><option key={s} value={s}>{s.replaceAll('_',' ')}</option>)}</select></label>
+                  {(search || leadStatus) && <button className="secondary" onClick={()=>{setSearch("");setLeadStatus("");}}>Clear filters</button>}
+                </div>}
                 {busy && !visibleRows.length ? (
                   <div className="empty">Loading company records…</div>
                 ) : !visibleRows.length ? (
@@ -524,7 +530,7 @@ export default function Page() {
                           <th>{tab === "leads" ? "Customer" : "Record"}</th>
                           <th>{tab === "leads" ? "Phone" : "Details"}</th>
                           <th>Status</th>
-                          <th>Updated</th>
+                          <th>{tab === "leads" ? "Added · newest first" : "Updated"}</th>
                           {tab === "leads" && <th>Action</th>}
                         </tr>
                       </thead>
@@ -571,7 +577,7 @@ export default function Page() {
                                 </span>
                               </td>
                               <td>
-                                {date(r.updatedAt || r.createdAt || r.dueAt)}
+                                {date(tab === "leads" ? r.createdAt || r.importStartedAt : r.updatedAt || r.createdAt || r.dueAt)}
                               </td>
                               {tab === "leads" && (
                                 <td>
