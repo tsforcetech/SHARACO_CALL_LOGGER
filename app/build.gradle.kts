@@ -15,8 +15,8 @@ android {
         applicationId = "com.sharaco.callwebhook"
         minSdk = 26
         targetSdk = 37
-        versionCode = 110
-        versionName = "4.4.1-dev"
+        versionCode = 111
+        versionName = "4.4.2-dev"
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

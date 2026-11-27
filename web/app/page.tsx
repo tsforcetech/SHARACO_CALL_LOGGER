@@ -28,6 +28,8 @@ import { PhoneRequest } from "./phone-request";
 import { ImportLeads } from "./import-leads";
 import { watchRows } from "../lib/spark";
 import { pendingLead } from "../lib/lead-workspace";
+import { LeadFilterPanel } from "./lead-filters";
+import { matchesLeadFilters, LeadFilters } from "../lib/lead-filters";
 import { AdminLead } from "./admin-lead";
 import { Reports } from "./reports";
 const reportTabs = ['dashboard', 'callHistory', 'reports', 'targetDefinitions'];
@@ -66,11 +68,11 @@ export default function Page() {
     [followup, setFollowup] = useState(""),
     [notice, setNotice] = useState(""),
     [queueView, setQueueView] = useState("pending"),
-    [leadStatus, setLeadStatus] = useState(""),
+    [leadFilters, setLeadFilters] = useState<LeadFilters>({}),
     [leadPage, setLeadPage] = useState(1);
   const dialogRef = useRef<HTMLElement>(null);
-  const visibleRows = rows.filter(r=>!r.deleted).filter(r => tab !== "leads" || queueView === "all" || (queueView === "pending" ? pendingLead(r) : !pendingLead(r))).filter(r => tab !== "leads" || !leadStatus || (r.status || "new") === leadStatus).filter(r => JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
-  useEffect(() => { setLeadPage(1); }, [queueView, leadStatus, search, company, tab]);
+  const visibleRows = rows.filter(r=>!r.deleted).filter(r => tab !== "leads" || queueView === "all" || (queueView === "pending" ? pendingLead(r) : !pendingLead(r))).filter(r => tab !== "leads" || matchesLeadFilters(r, leadFilters)).filter(r => JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
+  useEffect(() => { setLeadPage(1); }, [queueView, leadFilters, search, company, tab]);
   useEffect(() => { setLeadPage(p=>Math.min(p,Math.max(1,Math.ceil(visibleRows.length/50)))); }, [visibleRows.length]);
   useEffect(() => { if (selected) dialogRef.current?.focus(); }, [selected?.id]);
   const [editing,setEditing] = useState<Row|null>(null);
@@ -170,6 +172,7 @@ export default function Page() {
     setSelected(null);
     setEditing(null);
     setSearch("");
+    setLeadFilters({});
     if (!company || !role || !user || reportTabs.includes(tab)) return;
     return watchRows(company, tab, user.uid, admin, (items, cursor) => {
       setRows(items); setNext(cursor); setError("");
@@ -230,7 +233,7 @@ export default function Page() {
       // The live listener supplies remote updates; avoid downloading the entire queue after each call.
       setRows(current => current.map(r => r.id === selected.id ? {...r, status, lastAttemptId:key, lastContactAt:Date.now()} : r));
       const nextLead = rows.find(
-        (r: Row) => r.id !== selected.id && r.assignedTo === user?.uid && pendingLead(r),
+        (r: Row) => r.id !== selected.id && r.assignedTo === user?.uid && pendingLead(r) && matchesLeadFilters(r, leadFilters) && JSON.stringify(r).toLowerCase().includes(search.toLowerCase()),
       );
       if (nextLead) {
         const claim = await api(company, "claim", { leadId: nextLead.id });
@@ -509,11 +512,7 @@ export default function Page() {
                     />
                   </label>
                 </div>
-                {tab === "leads" && <div className="table-toolbar">
-                  <span>Newest leads first · {visibleRows.length} matching leads</span>
-                  <label>Call status <select aria-label="Filter call status" value={leadStatus} onChange={e=>setLeadStatus(e.target.value)}><option value="">All statuses</option>{Array.from(new Set(rows.filter(r=>!r.deleted).map(r=>String(r.status||"new")))).sort().map(s=><option key={s} value={s}>{s.replaceAll('_',' ')}</option>)}</select></label>
-                  {(search || leadStatus) && <button className="secondary" onClick={()=>{setSearch("");setLeadStatus("");}}>Clear filters</button>}
-                </div>}
+                {tab === "leads" && <><LeadFilterPanel rows={rows.filter(r=>!r.deleted)} filters={leadFilters} change={setLeadFilters} company={company} admin={admin}/><div className="table-toolbar"><span>Newest leads first · {visibleRows.length} matching leads</span>{(search || Object.values(leadFilters).some(Boolean)) && <button className="secondary" onClick={()=>{setSearch("");setLeadFilters({});}}>Clear all filters & search</button>}</div></>}
                 {busy && !visibleRows.length ? (
                   <div className="empty">Loading company records…</div>
                 ) : !visibleRows.length ? (

@@ -617,3 +617,9 @@ nav button:hover { background: #f0f4fa; }
 .outcome-grid .outcome-selected { background:#e8f0ff; border:2px solid #2563eb; color:#174bb6; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline:3px solid #4487e8; outline-offset:3px; }
 @media(max-width:700px) { .outcome-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .caller { padding:0 16px; max-height:96dvh; } .caller-bottom { gap:10px; } .caller-bottom button { width:100%; } }
+
+.lead-filters { padding: 18px; border-bottom: 1px solid #e2e8f0; }
+.lead-filters summary { cursor: pointer; font-weight: 650; margin-bottom: 14px; }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap: 12px; }
+.filter-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.filter-grid select,.filter-grid input { width: 100%; min-width: 0; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #0f172a; }

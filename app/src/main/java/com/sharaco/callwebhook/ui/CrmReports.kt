@@ -61,6 +61,7 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
     var period by remember { mutableStateOf("daily") }
     var targetDate by remember { mutableStateOf(today.toString()) }
     var search by remember { mutableStateOf("") }
+    var leadFilters by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var page by remember { mutableIntStateOf(0) }
     var assigning by remember { mutableStateOf<Row?>(null) }
     var assignee by remember { mutableStateOf("") }
@@ -95,7 +96,10 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
             watch("leads", scoped("leads", "assignedTo")),
             watch("followUps", scoped("followUps")),
         )
-        if (s.manager) listeners += watch("members", company.collection("members"))
+        if (s.manager) {
+            listeners += watch("members", company.collection("members"))
+            listeners += watch("employees", company.collection("employees"))
+        }
         else data["members"] = listOf(s.member + ("id" to s.uid))
         onDispose { listeners.forEach { it.remove() } }
     }
@@ -103,7 +107,7 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
     val calls = data["call_logs"].orEmpty()
     val attempts = data["crmCallAttempts"].orEmpty()
     val members = data["members"].orEmpty().filter { it.flag("approved") }
-    fun name(uid: String) = members.firstOrNull { it.str("id") == uid }?.str("name")?.ifBlank { uid } ?: uid
+    fun name(uid: String) = data["employees"].orEmpty().firstOrNull { it.str("uid") == uid }?.str("name")?.takeIf { it.isNotBlank() } ?: members.firstOrNull { it.str("id") == uid }?.str("name")?.ifBlank { uid } ?: uid
     val options = members.map { it.str("id") to name(it.str("id")) }
     val ready = complete("call_logs", "crmCallAttempts")
     Page("Targets & lead reports", "Live Firestore updates · ${s.zone}") {
@@ -195,9 +199,10 @@ private fun CrmReportsContent(s: Session, navigate: (String) -> Unit) {
         }
         if (tab in listOf("Assigned leads", "Follow-ups", "Outcomes")) {
             val kind = when (tab) { "Assigned leads" -> "leads"; "Follow-ups" -> "followUps"; else -> "crmCallAttempts" }
-            Text(if (kind == "crmCallAttempts") "Outcomes in the applied date range." else "Current workload across all dates. Employee filter applies.")
+            Text(if (kind == "crmCallAttempts") "Outcomes in the applied date range." else "Current workload. Employee filter applies; lead dates use the filters below.")
             OutlinedTextField(search, { search = it; page = 0 }, label = { Text("Search customer, number, status or remarks") }, modifier = Modifier.fillMaxWidth())
-            val rows = data[kind].orEmpty().filter { !it.flag("deleted") }.filter { row -> search.isBlank() || listOf("customerName", "primaryPhone", "status", "remarks", "dispositionId", "leadId").any { row.str(it).contains(search, true) } }.let { if (kind == "leads") orderedLeads(it) else it.sortedByDescending { row -> row.num(if (kind == "followUps") "dueAt" else "createdAt") } }
+            if (kind == "leads") LeadFilterPanel(data[kind].orEmpty(), leadFilters, zone) { leadFilters = it; page = 0 }
+            val rows = data[kind].orEmpty().filter { !it.flag("deleted") }.filter { kind != "leads" || matchesLeadFilters(it, leadFilters, zone) }.filter { row -> search.isBlank() || listOf("customerName", "primaryPhone", "status", "remarks", "dispositionId", "leadId").any { row.str(it).contains(search, true) } }.let { if (kind == "leads") orderedLeads(it) else it.sortedByDescending { row -> row.num(if (kind == "followUps") "dueAt" else "createdAt") } }
             Text("${rows.size} records")
             val lastPage = ((rows.size - 1) / 25).coerceAtLeast(0)
             val currentPage = page.coerceAtMost(lastPage)

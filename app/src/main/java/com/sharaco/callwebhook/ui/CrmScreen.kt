@@ -50,12 +50,12 @@ fun CrmScreen(state: AppState) {
     var queuePage by remember { mutableStateOf(0) }
     var queueView by remember { mutableStateOf("pending") }
     var search by remember { mutableStateOf("") }
-    var statusFilter by remember { mutableStateOf("") }
+    var leadFilters by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var saved by remember { mutableStateOf(false) }
     val queueRows = leads.filter { queueView == "all" || if (queueView == "pending") pendingLead(it) else !pendingLead(it) }
-        .filter { statusFilter.isBlank() || it.str("status").ifBlank { "new" } == statusFilter }
+        .filter { matchesLeadFilters(it, leadFilters, ZoneId.of(session.zone)) }
         .filter { row -> search.isBlank() || listOf("customerName", "primaryPhone", "companyName", "remarks").any { row.str(it).contains(search.trim(), true) } }
-    LaunchedEffect(queueView, search, statusFilter) { queuePage = 0 }
+    LaunchedEffect(queueView, search, leadFilters) { queuePage = 0 }
     LaunchedEffect(queueRows.size) { queuePage = queuePage.coerceAtMost(((queueRows.size - 1) / 50).coerceAtLeast(0)) }
     fun failed(e: Exception) {
         error = "${(e as? FirebaseFirestoreException)?.code ?: "CRM_ERROR"}: ${e.message}"
@@ -275,7 +275,8 @@ fun CrmScreen(state: AppState) {
                 val next =
                     leads.firstOrNull {
                         it.str("id") != row.str("id") &&
-                            pendingLead(it)
+                            pendingLead(it) && matchesLeadFilters(it, leadFilters, ZoneId.of(session.zone)) &&
+                            (search.isBlank() || listOf("customerName", "primaryPhone", "companyName", "remarks").any { key -> it.str(key).contains(search.trim(), true) })
                     }
                 if (next != null) claim(next)
             } catch (e: Exception) {
@@ -298,8 +299,8 @@ fun CrmScreen(state: AppState) {
         }
         FilterChip(selected = queueView == "all", onClick = { queueView = "all" }, label = { Text("All leads (${leads.size})") })
         OutlinedTextField(search, { search = it }, label = { Text("Search name, phone or company") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        CrmSelect("Call status", statusFilter, listOf("" to "All statuses") + leads.map { it.str("status").ifBlank { "new" } }.distinct().sorted().map { id -> id to (statuses.firstOrNull { it.str("id") == id }?.str("label") ?: id.replace('_', ' ')) }) { statusFilter = it }
-        if (search.isNotBlank() || statusFilter.isNotBlank()) TextButton(onClick = { search = ""; statusFilter = "" }) { Text("Clear filters") }
+        LeadFilterPanel(leads, leadFilters, ZoneId.of(session.zone)) { leadFilters = it }
+        if (search.isNotBlank() || leadFilters.isNotEmpty()) TextButton(onClick = { search = ""; leadFilters = emptyMap() }) { Text("Clear all filters & search") }
         Text("${queueRows.size} matching leads · newest first", style = MaterialTheme.typography.bodySmall)
         if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
